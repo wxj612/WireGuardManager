@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WireGuard 管理端</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--pri:#88171a;--pri2:#a62024;--tx:#222;--mut:#778;--bd:#e2e6ec;--ok:#1a9d55;--bad:#d33}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--tx)}
+header{background:var(--pri);color:#fff;padding:0 20px;display:flex;align-items:center;gap:20px;height:52px}
+header h1{font-size:17px;margin:0;flex:1}header a,header button{color:#fff;background:none;border:0;cursor:pointer;font-size:14px;opacity:.85}
+header a.act,header a:hover{opacity:1;border-bottom:2px solid #fff}
+main{max-width:1100px;margin:20px auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:16px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat{text-align:center}.stat b{display:block;font-size:22px}.stat span{color:var(--mut)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--bd);white-space:nowrap}
+th{color:var(--mut);font-weight:500}.scroll{overflow-x:auto}
+button.b,.b{background:var(--pri);color:#fff;border:0;border-radius:5px;padding:6px 12px;cursor:pointer;font-size:13px}
+.b:hover{background:var(--pri2)}.b.s{background:#eef0f4;color:var(--tx)}.b.d{background:var(--bad)}.b.sm{padding:3px 8px;font-size:12px}
+input,textarea{width:100%;padding:7px 9px;border:1px solid var(--bd);border-radius:5px;font:inherit}
+label{display:block;margin:10px 0 3px;color:var(--mut)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#bbb;margin-right:5px}.dot.on{background:var(--ok)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row>*{flex:0 0 auto}.sp{flex:1!important}
+.modal{position:fixed;inset:0;background:#0006;display:flex;align-items:center;justify-content:center;z-index:9}
+.modal>div{background:#fff;border-radius:8px;padding:20px;width:min(440px,94vw);max-height:92vh;overflow:auto}
+#toast{position:fixed;top:64px;right:20px;background:#333;color:#fff;padding:9px 16px;border-radius:6px;display:none;z-index:99}
+.login{max-width:320px;margin:15vh auto}.mut{color:var(--mut)}.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="toast"></div>
+<div id="login" class="hide"><div class="card login">
+  <h2 style="margin-top:0">WireGuard 管理端</h2>
+  <label>用户名</label><input id="lu" autocomplete="username">
+  <label>密码</label><input id="lp" type="password" autocomplete="current-password">
+  <p><button class="b" style="width:100%" onclick="doLogin()">登录</button></p>
+</div></div>
+
+<div id="app" class="hide">
+<header><h1>🛡 WireGuard 管理端</h1>
+  <a id="t-peers" onclick="tab('peers')">客户端</a>
+  <a id="t-server" onclick="tab('server')">服务端</a>
+  <a id="t-account" onclick="tab('account')">账号</a>
+  <button onclick="logout()">退出</button></header>
+<main>
+  <div id="p-peers">
+    <div class="card"><div class="grid" id="stats"></div></div>
+    <div class="card">
+      <div class="row"><h3 class="sp" style="margin:0">客户端列表</h3><button class="b" onclick="peerForm()">＋ 新建客户端</button></div>
+      <div class="scroll"><table><thead><tr><th>状态</th><th>名称</th><th>地址</th><th>最近握手</th><th>↓ 接收</th><th>↑ 发送</th><th>操作</th></tr></thead><tbody id="peers"></tbody></table></div>
+    </div>
+  </div>
+  <div id="p-server" class="hide"><div class="card">
+    <div class="row"><h3 class="sp" style="margin:0">服务端接口 <span id="sst" class="mut"></span></h3>
+      <button class="b" onclick="act('up')">启动</button><button class="b s" onclick="act('restart')">重启</button><button class="b d" onclick="act('down')">停止</button></div>
+    <p class="mut">服务端公钥：<code id="spub"></code></p>
+    <div class="row"><div class="sp"><label>接口名</label><input id="s-interface"></div><div class="sp"><label>监听端口</label><input id="s-listenPort" type="number"></div></div>
+    <div class="row"><div class="sp"><label>接口地址 (CIDR)</label><input id="s-address"></div><div class="sp"><label>MTU (0=默认)</label><input id="s-mtu" type="number"></div></div>
+    <label>公网 Endpoint (host:port，写入客户端配置)</label><input id="s-endpoint">
+    <label>客户端 DNS</label><input id="s-dns">
+    <label>PostUp (每行一条)</label><textarea id="s-postUp" rows="3"></textarea>
+    <label>PostDown (每行一条)</label><textarea id="s-postDown" rows="3"></textarea>
+    <p><button class="b" onclick="saveServer()">保存</button> <span class="mut">修改地址/端口/PostUp 后需“重启”生效</span></p>
+  </div></div>
+  <div id="p-account" class="hide"><div class="card" style="max-width:380px">
+    <h3 style="margin-top:0">修改密码</h3>
+    <label>旧密码</label><input id="pw-old" type="password"><label>新密码 (≥8位)</label><input id="pw-new" type="password">
+    <p><button class="b" onclick="changePw()">修改</button></p></div></div>
+</main></div>
+<div id="modal" class="modal hide" onclick="if(event.target===this)closeModal()"><div id="mbody"></div></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',3000)}
+async function api(method,url,body){
+  const r=await fetch(url,{method,headers:{'Content-Type':'application/json','X-Requested-With':'wgm'},body:body?JSON.stringify(body):undefined});
+  if(r.status===401&&url!=='/api/login'){showLogin();throw new Error('未登录')}
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){toast(j.error||'请求失败');throw new Error(j.error)}
+  return j;
+}
+function fmt(n){const u=['B','KB','MB','GB','TB'];let i=0;n=+n||0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?1:0)+' '+u[i]}
+function ago(ts){if(!ts)return '从未';const s=Math.floor(Date.now()/1000-ts);if(s<60)return s+' 秒前';if(s<3600)return Math.floor(s/60)+' 分钟前';if(s<86400)return Math.floor(s/3600)+' 小时前';return Math.floor(s/86400)+' 天前'}
+function showLogin(){$('app').classList.add('hide');$('login').classList.remove('hide');clearInterval(window._iv)}
+async function doLogin(){try{await api('POST','/api/login',{username:$('lu').value,password:$('lp').value});init()}catch(e){}}
+$('lp').addEventListener('keydown',e=>e.key==='Enter'&&doLogin());
+async function logout(){await api('POST','/api/logout');showLogin()}
+function tab(t){for(const x of['peers','server','account']){$('p-'+x).classList.toggle('hide',x!==t);$('t-'+x).classList.toggle('act',x===t)}
+  if(t==='server')loadServer();if(t==='peers')refresh()}
+async function init(){try{await api('GET','/api/me')}catch(e){return}
+  $('login').classList.add('hide');$('app').classList.remove('hide');tab('peers');clearInterval(window._iv);window._iv=setInterval(()=>{if(!$('p-peers').classList.contains('hide')&&$('modal').classList.contains('hide'))refresh()},5000)}
+let peers=[];
+async function refresh(){
+  const [s,p]=await Promise.all([api('GET','/api/status'),api('GET','/api/peers')]);peers=p;
+  $('stats').innerHTML=[['接口',s.interface+(s.up?' ✅ 运行中':' ⏹ 已停止')],['客户端',s.enabled+' / '+s.peers+' 启用'],['在线',s.online],['总接收',fmt(s.rx)],['总发送',fmt(s.tx)]]
+    .map(([k,v])=>`<div class="stat"><b>${esc(v)}</b><span>${k}</span></div>`).join('');
+  $('peers').innerHTML=p.map(x=>`<tr><td><span class="dot ${x.online?'on':''}"></span>${x.enabled?(x.online?'在线':'离线'):'已禁用'}</td>
+   <td>${esc(x.name)}</td><td>${esc(x.address)}</td><td>${ago(x.latestHandshake)}</td><td>${fmt(x.rx)}</td><td>${fmt(x.tx)}</td>
+   <td><button class="b sm s" onclick="showQR('${x.id}')">二维码</button> <a class="b sm s" style="text-decoration:none" href="/api/peers/${x.id}/config">下载</a>
+   <button class="b sm s" onclick="peerForm('${x.id}')">编辑</button> <button class="b sm s" onclick="toggle('${x.id}')">${x.enabled?'禁用':'启用'}</button>
+   <button class="b sm d" onclick="del('${x.id}')">删除</button></td></tr>`).join('')||'<tr><td colspan=7 class="mut">暂无客户端</td></tr>';
+}
+function modal(h){$('mbody').innerHTML=h;$('modal').classList.remove('hide')}
+function closeModal(){$('modal').classList.add('hide')}
+function peerForm(id){const x=peers.find(p=>p.id===id)||{name:'',address:'',allowedIPs:'0.0.0.0/0, ::/0',keepalive:25};
+  modal(`<h3 style="margin-top:0">${id?'编辑':'新建'}客户端</h3>
+  <label>名称</label><input id="f-name" value="${esc(x.name)}">
+  <label>地址 (留空自动分配)</label><input id="f-address" value="${esc(x.address)}" placeholder="10.8.0.2/32">
+  <label>客户端路由 AllowedIPs</label><input id="f-allowed" value="${esc(x.allowedIPs)}">
+  <label>PersistentKeepalive (秒, 0=关闭)</label><input id="f-ka" type="number" value="${x.keepalive}">
+  <p class="row"><button class="b" onclick="savePeer('${id||''}')">保存</button><button class="b s" onclick="closeModal()">取消</button></p>`)}
+async function savePeer(id){const b={name:$('f-name').value,address:$('f-address').value,allowedIPs:$('f-allowed').value,keepalive:+$('f-ka').value||0};
+  try{const p=await api(id?'PUT':'POST','/api/peers'+(id?'/'+id:''),b);closeModal();await refresh();if(!id)showQR(p.id)}catch(e){}}
+function showQR(id){const x=peers.find(p=>p.id===id);modal(`<h3 style="margin-top:0">${esc(x?x.name:'')}</h3>
+  <p style="text-align:center"><img src="/api/peers/${id}/qr.png?t=${Date.now()}" width="280" height="280"></p>
+  <p class="mut">用 WireGuard 手机客户端扫码导入。</p><p class="row"><a class="b" style="text-decoration:none" href="/api/peers/${id}/config">下载 .conf</a><button class="b s" onclick="closeModal()">关闭</button></p>`)}
+async function toggle(id){await api('POST','/api/peers/'+id+'/toggle');refresh()}
+async function del(id){if(confirm('确定删除该客户端？'))await api('DELETE','/api/peers/'+id).then(refresh)}
+async function loadServer(){const r=await api('GET','/api/server'),s=r.server;
+  $('sst').textContent=r.up?'● 运行中':'○ 已停止';$('spub').textContent=(await api('GET','/api/status')).publicKey;
+  for(const k of['interface','listenPort','address','mtu','endpoint','dns','postUp','postDown'])$('s-'+k).value=s[k]??''}
+async function saveServer(){const g=k=>$('s-'+k).value;
+  const r=await api('PUT','/api/server',{interface:g('interface'),listenPort:+g('listenPort'),address:g('address'),mtu:+g('mtu')||0,endpoint:g('endpoint'),dns:g('dns'),postUp:g('postUp'),postDown:g('postDown')});
+  toast(r.warning?'已保存，但应用失败: '+r.warning:'已保存');loadServer()}
+async function act(a){await api('POST','/api/server/'+a);toast('操作成功');loadServer()}
+async function changePw(){await api('POST','/api/password',{old:$('pw-old').value,new:$('pw-new').value});toast('密码已修改');$('pw-old').value=$('pw-new').value=''}
+init();
+</script>
+</body></html>
